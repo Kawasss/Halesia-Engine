@@ -102,7 +102,7 @@ export namespace editor
 		std::map<int, std::unique_ptr<Port>> ports;
 	};
 
-	class BasicNode : CountedID
+	class BasicNode : public CountedID
 	{
 	public:
 		virtual ~BasicNode() = default;
