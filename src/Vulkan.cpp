@@ -78,7 +78,7 @@ win32::CriticalSection& Vulkan::GetQueueCriticalSection(VkQueue queue)
     return queueSections[queue];
 }
 
-void Vulkan::AllocateCommandBuffers(const VkCommandBufferAllocateInfo& allocationInfo, std::vector<CommandBuffer>& commandBuffers)
+void Vulkan::AllocateCommandBuffers(const VkCommandBufferAllocateInfo& allocationInfo, std::span<CommandBuffer>& commandBuffers)
 {
     VkCommandBuffer* pCommandBuffers = reinterpret_cast<VkCommandBuffer*>(commandBuffers.data()); // should be safe since the CommandBuffer class only contains the VkCommandBuffer
 

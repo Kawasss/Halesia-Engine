@@ -94,7 +94,7 @@ public:
     static VkCommandBuffer                    BeginSingleTimeCommands(VkCommandPool commandPool);
     static void                               EndSingleTimeCommands(VkQueue queue, VkCommandBuffer commandBuffer, VkCommandPool commandPool);
 
-    static void                               AllocateCommandBuffers(const VkCommandBufferAllocateInfo& allocationInfo, std::vector<CommandBuffer>& commandBuffers);
+    static void                               AllocateCommandBuffers(const VkCommandBufferAllocateInfo& allocationInfo, std::span<CommandBuffer>& commandBuffers);
 
     static VkDeviceAddress                    GetDeviceAddress(VkBuffer buffer);
     static VkDeviceAddress                    GetDeviceAddress(VkAccelerationStructureKHR accelerationStructure);

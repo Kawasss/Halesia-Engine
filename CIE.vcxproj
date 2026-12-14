@@ -228,6 +228,7 @@
     <ClCompile Include="src\renderer\Renderer.ixx" />
     <ClCompile Include="src\renderer\RenderPipeline.ixx" />
     <ClCompile Include="src\renderer\ResizableBuffer.ixx" />
+    <ClCompile Include="src\renderer\rhi.ixx" />
     <ClCompile Include="src\renderer\StorageBuffer.ixx" />
     <ClCompile Include="src\renderer\Surface.ixx" />
     <ClCompile Include="src\renderer\Swapchain.ixx" />
@@ -237,6 +238,7 @@
     <ClCompile Include="src\renderer\VideoMemoryManager.ixx" />
     <ClCompile Include="src\renderer\Vulkan.ixx" />
     <ClCompile Include="src\renderer\VulkanAPIError.ixx" />
+    <ClCompile Include="src\rhi.cpp" />
     <ClCompile Include="src\ShaderEditor.cpp" />
     <ClCompile Include="src\ShaderNodes.cpp" />
     <ClCompile Include="src\system\CriticalSection.ixx" />
