@@ -11,6 +11,7 @@ import std;
 import IO.DataArchiveFile;
 import IO.BinaryStream;
 import IO.CreationData;
+import IO.Assimp;
 
 import Renderer.Material;
 import Renderer.Animation;
@@ -48,7 +49,7 @@ private:
 	MeshCreationData RetrieveMeshData(aiMesh* pMesh);
 	void MergeMeshData(MeshCreationData& dst, aiMesh* pMesh);
 
-	ObjectCreationData RetrieveObject(const aiScene* scene, const aiNode* node, glm::mat4 parentTrans); // can return multiple objects if this one node has multiple meshes, but must of the time its one object
+	ObjectCreationData RetrieveObject(const assimp::Scene& scene, const aiNode* node, glm::mat4 parentTrans); // can return multiple objects if this one node has multiple meshes, but must of the time its one object
 
 	void ReadFullObject(DataArchiveFile& file, const BinarySpan& data, std::vector<ObjectCreationData>& outDst);
 

@@ -91,8 +91,7 @@ void SceneLoader::ReadFullObject(DataArchiveFile& file, const BinarySpan& data, 
 	creationData.children.reserve(children.size());
 	for (const std::string& child : children)
 	{
-		std::expected<std::vector<char>, DataArchiveFile::Result> objectData = file.ReadData(child);
-		if (objectData.has_value())
+		if (auto objectData = file.ReadData(child))
 			ReadFullObject(file, *objectData, creationData.children);
 		else
 			Console::WriteLine("failed to read child object \"{}\"", Console::Severity::Error, child);
@@ -115,8 +114,7 @@ void SceneLoader::LoadObjectsFromArchive(DataArchiveFile& file)
 
 	for (const std::string& child : childReferences)
 	{
-		std::expected<std::vector<char>, DataArchiveFile::Result> data = file.ReadData(child);
-		if (data.has_value())
+		if (auto data = file.ReadData(child))
 			ReadFullObject(file, *data, objects);
 		else
 			Console::WriteLine("failed to read base object \"{}\"", Console::Severity::Error, child);
@@ -163,12 +161,9 @@ void SceneLoader::LoadMaterialsFromArchive(DataArchiveFile& file)
 	std::vector<std::string> references = ReadNamedReferences(*root);
 	materials.resize(references.size());
 
-	std::vector<int> indices(references.size());
-	for (int i = 0; i < indices.size(); i++)
-		indices[i] = i;
+	auto indices = std::ranges::views::iota(0, static_cast<int>(references.size()));
 
 	win32::CriticalSection critSection;
-
 	std::for_each(std::execution::par_unseq, indices.begin(), indices.end(),
 		[&](int i)
 		{
@@ -176,18 +171,10 @@ void SceneLoader::LoadMaterialsFromArchive(DataArchiveFile& file)
 			std::expected<std::vector<char>, DataArchiveFile::Result> data = file.ReadData(references[i]);
 			critSection.Unlock();
 
-			materials[i] = DeserializeMaterial(*data);
+			if (data)
+				materials[i] = DeserializeMaterial(*data);
 		}
 	);
-	/*materials.reserve(references.size());
-	for (const std::string& materialName : references)
-	{
-		std::expected<std::vector<char>, bool> data = file.ReadData(materialName);
-		if (data.has_value())
-			materials.push_back(DeserializeMaterial(*data));
-		else
-			Console::WriteLine("failed to read material {}", Console::Severity::Error, materialName);
-	}*/
 }
 
 void SceneLoader::LoadCustomFile()
@@ -336,10 +323,11 @@ MeshCreationData SceneLoader::RetrieveMeshData(aiMesh* pMesh)
 {
 	MeshCreationData ret{};
 
-	ret.faceCount = pMesh->mNumFaces;
+	ret.faceCount     = pMesh->mNumFaces;
 	ret.materialIndex = pMesh->mMaterialIndex + 1; // + 1 because we already have the default material loaded in
-	ret.vertices = RetrieveVertices(pMesh, ret.min, ret.max);
-	ret.indices = RetrieveIndices(pMesh);
+	ret.vertices      = ::RetrieveVertices(pMesh, ret.min, ret.max);
+	ret.indices       = ::RetrieveIndices(pMesh);
+
 	RetrieveBoneData(ret, pMesh);
 
 	return ret;
@@ -347,8 +335,8 @@ MeshCreationData SceneLoader::RetrieveMeshData(aiMesh* pMesh)
 
 void SceneLoader::MergeMeshData(MeshCreationData& dst, aiMesh* pMesh)
 {
-	RetrieveVertices(pMesh, dst.vertices, dst.min, dst.max);
-	RetrieveIndices(pMesh, dst.indices, dst.faceCount * 3);
+	::RetrieveVertices(pMesh, dst.vertices, dst.min, dst.max);
+	::RetrieveIndices(pMesh, dst.indices, dst.faceCount * 3);
 
 	RetrieveBoneData(dst, pMesh); // this is not tested enough, so it may result in weird behavior
 
@@ -357,9 +345,8 @@ void SceneLoader::MergeMeshData(MeshCreationData& dst, aiMesh* pMesh)
 
 static void GetTransform(const aiMatrix4x4& mat, glm::vec3& pos, glm::quat& rot, glm::vec3& scale)
 {
-	glm::mat4 trans;
-	memcpy(&trans, &mat, sizeof(glm::mat4));
-	trans = glm::transpose(trans);
+	glm::mat4 trans = ::GetMat4(mat);
+
 	glm::quat orientation;
 	glm::vec3 skew;
 	glm::vec4 perspective;
@@ -369,7 +356,7 @@ static void GetTransform(const aiMatrix4x4& mat, glm::vec3& pos, glm::quat& rot,
 	//scale /= 100;
 }
 
-static const aiTexture* GetTextureFile(const aiScene* scene, aiTextureType type, int i, int index, const fs::path& base)
+static const aiTexture* GetTextureFile(const assimp::Scene& scene, aiTextureType type, int i, int index, const fs::path& base)
 {
 	aiString str{};
 	aiReturn res = scene->mMaterials[i]->GetTexture(type, index, &str);
@@ -386,13 +373,16 @@ static std::vector<char> TextureAsBytes(const aiTexture* pData)
 
 void SceneLoader::LoadAssimpFile()
 {
-	const aiScene* scene = aiImportFile(location.c_str(), aiProcess_Triangulate | aiProcess_CalcTangentSpace | aiProcess_OptimizeGraph | aiProcess_OptimizeMeshes | aiProcess_JoinIdenticalVertices | aiProcess_FindDegenerates);
+	assimp::Scene scene = assimp::Import(location, aiProcess_Triangulate | aiProcess_CalcTangentSpace | aiProcess_OptimizeGraph | aiProcess_OptimizeMeshes | aiProcess_JoinIdenticalVertices | aiProcess_FindDegenerates);
 	
-	if (scene == nullptr) // check if the file could be read
-		throw std::runtime_error("Failed to find or read file at " + location);
+	if (!scene)
+	{
+		Console::WriteError("Failed to find or read file at {}", location);
+		return;
+	}
 
 	std::string_view err = aiGetErrorString();
-	if (!err.empty() && err[0] != '\0')
+	if (!err.empty())
 		Console::WriteLine(err, Console::Severity::Error);
 
 	objectCount = 1;
@@ -426,11 +416,9 @@ void SceneLoader::LoadAssimpFile()
 
 		materials.push_back(data);
 	}
-
-	::aiReleaseImport(scene);
 }
 
-static aiLight* NodeAsLight(const aiScene* scene, const aiNode* node)
+static aiLight* NodeAsLight(const assimp::Scene& scene, const aiNode* node)
 {
 	for (assimp::size i = 0; i < scene->mNumLights; i++)
 	{
@@ -459,7 +447,7 @@ static Light::Type AiTypeToInternalType(aiLightSourceType type)
 	return Light::Type::Point;
 }
 
-ObjectCreationData SceneLoader::RetrieveObject(const aiScene* scene, const aiNode* node, glm::mat4 parentTrans)
+ObjectCreationData SceneLoader::RetrieveObject(const assimp::Scene& scene, const aiNode* node, glm::mat4 parentTrans)
 {
 	ObjectCreationData creationData;
 	creationData.name = node->mName.length == 0 ? "NO_NAME" + std::to_string(unnamedObjectCount) : node->mName.C_Str();
@@ -485,7 +473,7 @@ ObjectCreationData SceneLoader::RetrieveObject(const aiScene* scene, const aiNod
 			creationData.type = ObjectCreationData::Type::Mesh;
 		}
 
-		for (unsigned int i = 1; i < node->mNumMeshes; i++)
+		for (assimp::size i = 1; i < node->mNumMeshes; i++)
 		{
 			ObjectCreationData child{};
 			child.name = creationData.name + std::to_string(i);
@@ -501,7 +489,7 @@ ObjectCreationData SceneLoader::RetrieveObject(const aiScene* scene, const aiNod
 	if (node->mNumChildren > 0)
 		creationData.children.reserve(creationData.children.size() + node->mNumChildren);
 
-	for (unsigned int i = 0; i < node->mNumChildren; i++)
+	for (assimp::size i = 0; i < node->mNumChildren; i++)
 		creationData.children.push_back(RetrieveObject(scene, node->mChildren[i], GetMat4(node->mTransformation)));
 	
 	return creationData;
