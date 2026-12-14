@@ -59,7 +59,6 @@ private:
 
 export namespace assetImport
 {
-	glm::vec3 LoadHitBox(std::string path);
 	ObjectCreationData LoadObjectFile(std::string path);
 
 	MeshCreationData LoadFirstMesh(const std::string& file);

@@ -14,6 +14,7 @@ import std;
 import IO.DataArchiveFile;
 import IO.BinaryStream;
 import IO.CreationData;
+import IO.Assimp;
 
 import Core.Object;
 
@@ -22,6 +23,11 @@ import System.CriticalSection;
 namespace fs = std::filesystem;
 
 constexpr std::string_view CUSTOM_FILE_EXTENSION = ".dat";
+
+namespace assimp
+{
+	using size = unsigned int;
+}
 
 SceneLoader::SceneLoader(std::string sceneLocation) : location(sceneLocation) {}
 
@@ -135,14 +141,14 @@ static ImageCreationData DeserializeImage(const BinarySpan& span)
 
 static MaterialCreationData DeserializeMaterial(const BinarySpan& data)
 {
-	MaterialCreationData ret{};
-	ret.albedo = DeserializeImage(data);
-	ret.normal = DeserializeImage(data);
-	//ret.metallic = DeserializeImage(data);
-	ret.roughness = DeserializeImage(data);
-	ret.ambientOccl = DeserializeImage(data);
-
-	return ret;
+	return MaterialCreationData
+	{
+		.albedo = DeserializeImage(data),
+		.normal = DeserializeImage(data),
+		.metallic = DeserializeImage(data),
+		.roughness = DeserializeImage(data),
+		.ambientOccl = DeserializeImage(data)
+	};
 }
 
 void SceneLoader::LoadMaterialsFromArchive(DataArchiveFile& file)
@@ -197,25 +203,25 @@ static glm::vec3 ConvertAiVec3(const aiVector3D& vec)
 	return { vec.x, vec.y, vec.z };
 }
 
-static void RetrieveVertices(aiMesh* pMesh, std::vector<Vertex>& dst, glm::vec3& min, glm::vec3& max)
+static void RetrieveVertices(const aiMesh* pMesh, std::vector<Vertex>& dst, glm::vec3& min, glm::vec3& max)
 {
 	dst.reserve(dst.size() + pMesh->mNumVertices);
-	for (unsigned int i = 0; i < pMesh->mNumVertices; i++)
+	for (assimp::size i = 0; i < pMesh->mNumVertices; i++)
 	{
 		Vertex vertex{};
 
-		vertex.position = ConvertAiVec3(pMesh->mVertices[i]);
+		vertex.position = ::ConvertAiVec3(pMesh->mVertices[i]);
 
 		if (pMesh->HasNormals())
-			vertex.normal = ConvertAiVec3(pMesh->mNormals[i]);
+			vertex.normal = ::ConvertAiVec3(pMesh->mNormals[i]);
 
 		if (pMesh->mTextureCoords[0])
-			vertex.textureCoordinates = ConvertAiVec3(pMesh->mTextureCoords[0][i]);
+			vertex.textureCoordinates = ::ConvertAiVec3(pMesh->mTextureCoords[0][i]);
 
 		if (pMesh->HasTangentsAndBitangents())
 		{
-			vertex.tangent = ConvertAiVec3(pMesh->mTangents[i]);
-			vertex.biTangent = ConvertAiVec3(pMesh->mBitangents[i]);
+			vertex.tangent   = ::ConvertAiVec3(pMesh->mTangents[i]);
+			vertex.biTangent = ::ConvertAiVec3(pMesh->mBitangents[i]);
 		}
 
 		min = glm::min(vertex.position, min);
@@ -225,21 +231,21 @@ static void RetrieveVertices(aiMesh* pMesh, std::vector<Vertex>& dst, glm::vec3&
 	}
 }
 
-static std::vector<Vertex> RetrieveVertices(aiMesh* pMesh, glm::vec3& min, glm::vec3& max)
+static std::vector<Vertex> RetrieveVertices(const aiMesh* pMesh, glm::vec3& min, glm::vec3& max)
 {
 	std::vector<Vertex> ret;
 
-	RetrieveVertices(pMesh, ret, min, max);
+	::RetrieveVertices(pMesh, ret, min, max);
 
 	return ret;
 }
 
 static void RetrieveIndices(aiMesh* pMesh, std::vector<uint32_t>& dst, uint32_t offset)
 {
-	dst.reserve(dst.size() + pMesh->mNumFaces * 3);
-	for (unsigned int i = 0; i < pMesh->mNumFaces; i++)
+	dst.reserve(dst.size() + static_cast<std::size_t>(pMesh->mNumFaces) * 3);
+	for (assimp::size i = 0; i < pMesh->mNumFaces; i++)
 	{
-		for (unsigned int j = 0; j < pMesh->mFaces[i].mNumIndices; j++)
+		for (assimp::size j = 0; j < pMesh->mFaces[i].mNumIndices; j++)
 		{
 			if (pMesh->mFaces[i].mNumIndices != 3)
 				continue;
@@ -253,7 +259,7 @@ static void RetrieveIndices(aiMesh* pMesh, std::vector<uint32_t>& dst, uint32_t 
 static std::vector<uint32_t> RetrieveIndices(aiMesh* pMesh)
 {
 	std::vector<uint32_t> ret;
-	RetrieveIndices(pMesh, ret, 0);
+	::RetrieveIndices(pMesh, ret, 0);
 	return ret;
 }
 
@@ -385,8 +391,8 @@ void SceneLoader::LoadAssimpFile()
 	if (scene == nullptr) // check if the file could be read
 		throw std::runtime_error("Failed to find or read file at " + location);
 
-	const char* err = aiGetErrorString();
-	if (err != nullptr && err[0] != '\0')
+	std::string_view err = aiGetErrorString();
+	if (!err.empty() && err[0] != '\0')
 		Console::WriteLine(err, Console::Severity::Error);
 
 	objectCount = 1;
@@ -396,14 +402,14 @@ void SceneLoader::LoadAssimpFile()
 	if (scene->HasAnimations())
 		animations.reserve(scene->mNumAnimations);
 
-	for (unsigned int i = 0; i < scene->mNumAnimations; i++)
+	for (assimp::size i = 0; i < scene->mNumAnimations; i++)
 	{
 		animations.emplace_back(scene->mAnimations[i], scene->mRootNode);
 	}
 
 	fs::path baseDir = fs::path(location).parent_path();
 
-	for (unsigned int i = 0; i < scene->mNumMaterials; i++)
+	for (assimp::size i = 0; i < scene->mNumMaterials; i++)
 	{
 		MaterialCreateInfo data{};
 
@@ -421,12 +427,12 @@ void SceneLoader::LoadAssimpFile()
 		materials.push_back(data);
 	}
 
-	aiReleaseImport(scene);
+	::aiReleaseImport(scene);
 }
 
 static aiLight* NodeAsLight(const aiScene* scene, const aiNode* node)
 {
-	for (unsigned int i = 0; i < scene->mNumLights; i++)
+	for (assimp::size i = 0; i < scene->mNumLights; i++)
 	{
 		if (node->mName == scene->mLights[i]->mName)
 			return scene->mLights[i];
@@ -512,18 +518,25 @@ static MeshCreationData GetMeshFromAssimp(aiMesh* pMesh)
 	return ret;
 }
 
+template<typename Cmp>
+static glm::vec3 VecCmp(const aiVector3D& lhs, const glm::vec3& rhs, Cmp c = Cmp{})
+{
+	return glm::vec3(
+		c(lhs.x, rhs.x) ? lhs.x : rhs.x,
+		c(lhs.y, rhs.y) ? lhs.y : rhs.y,
+		c(lhs.z, rhs.z) ? lhs.z : rhs.z
+	);
+}
+
 static glm::vec3 GetExtentsFromMesh(aiMesh* pMesh)
 {
 	glm::vec3 min = glm::vec3(0), max = glm::vec3(0);
-	for (unsigned int i = 0; i < pMesh->mNumVertices; i++)
+	for (assimp::size i = 0; i < pMesh->mNumVertices; i++)
 	{
-		max.x = pMesh->mVertices[i].x > max.x ? pMesh->mVertices[i].x : max.x;
-		max.y = pMesh->mVertices[i].y > max.y ? pMesh->mVertices[i].y : max.y;
-		max.z = pMesh->mVertices[i].z > max.z ? pMesh->mVertices[i].z : max.z;
+		const aiVector3D& lhs = pMesh->mVertices[i];
 
-		min.x = pMesh->mVertices[i].x < min.x ? pMesh->mVertices[i].x : min.x;
-		min.y = pMesh->mVertices[i].y < min.y ? pMesh->mVertices[i].y : min.y;
-		min.z = pMesh->mVertices[i].z < min.z ? pMesh->mVertices[i].z : min.z;
+		max = ::VecCmp<std::greater<float>>(lhs, max);
+		min = ::VecCmp<std::less<float>>(lhs, min);
 	}
 	glm::vec3 center = (min + max) * 0.5f;
 	return max - center;
@@ -537,10 +550,10 @@ ObjectCreationData assetImport::LoadObjectFile(std::string path) // kinda funky 
 	std::filesystem::path dir = path;
 	ret.name = dir.stem().string();
 
-	const aiScene* scene = aiImportFile(path.c_str(), aiProcessPreset_TargetRealtime_Fast);
-	
-	if (scene == nullptr) // check if the file could be read
-		throw std::runtime_error("Failed to find or read file at " + path);
+	assimp::Scene scene = assimp::Import(path, aiProcessPreset_TargetRealtime_Fast);
+
+	if (!scene)
+		return ret;
 
 	ret.hasMesh = scene->mNumMeshes > 0;
 	if (!ret.hasMesh)
@@ -554,22 +567,11 @@ ObjectCreationData assetImport::LoadObjectFile(std::string path) // kinda funky 
 	return ret;
 }
 
-glm::vec3 assetImport::LoadHitBox(std::string path)
-{
-	const aiScene* scene = aiImportFile(path.c_str(), aiProcessPreset_TargetRealtime_Fast);
-
-	if (scene == nullptr)
-		throw std::runtime_error("Cannot load a file: the file is invalid");
-	if (scene->mNumMeshes <= 0)
-		throw std::runtime_error("Cannot get the hitbox from a file: there are no meshes to get data from");
-	return GetExtentsFromMesh(scene->mMeshes[0]);
-}
-
 MeshCreationData assetImport::LoadFirstMesh(const std::string& file)
 {
-	const aiScene* scene = aiImportFile(file.c_str(), aiProcessPreset_TargetRealtime_Fast | aiPostProcessSteps::aiProcess_OptimizeMeshes);
+	assimp::Scene scene = assimp::Import(file, aiProcessPreset_TargetRealtime_Fast | aiPostProcessSteps::aiProcess_OptimizeMeshes);
 
-	if (scene == nullptr || scene->mNumMeshes <= 0)
+	if (!scene || scene->mNumMeshes <= 0)
 		return {};
 
 	return GetMeshFromAssimp(scene->mMeshes[0]);

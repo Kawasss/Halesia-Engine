@@ -202,6 +202,7 @@
     <ClCompile Include="src\editor\ui.ixx" />
     <ClCompile Include="src\FileDialog.cpp" />
     <ClCompile Include="src\Framebuffer.cpp" />
+    <ClCompile Include="src\io\Assimp.ixx" />
     <ClCompile Include="src\io\BasicStream.ixx" />
     <ClCompile Include="src\io\BinaryStream.ixx" />
     <ClCompile Include="src\io\CreationData.ixx" />

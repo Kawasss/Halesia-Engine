@@ -201,8 +201,8 @@ void Editor::Start()
 
 	meshImportWindow.Open();
 
-	shaderEditor = std::make_shared<editor::ShaderEditor>();
-	HalesiaEngine::GetInstance()->GetEngineCore().sceneManager.Transition(shaderEditor, core::SceneManager::EnterBehavior::New);
+	//shaderEditor = std::make_shared<editor::ShaderEditor>();
+	//HalesiaEngine::GetInstance()->GetEngineCore().sceneManager.Transition(shaderEditor, core::SceneManager::EnterBehavior::New);
 }
 
 std::expected<std::string, FileDialog::Failure> Editor::RequestProjectLocation()
