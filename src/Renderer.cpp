@@ -44,6 +44,7 @@ import Renderer.Light;
 import Renderer.Mesh;
 import Renderer.BLAS;
 import Renderer.FramesInFlight;
+import Renderer.RHI;
 
 import System.CriticalSection;
 
@@ -122,6 +123,8 @@ void Renderer::Destroy()
 {
 	::vkDeviceWaitIdle(logicalDevice);
 
+	rhi::DestroyBuffers();
+
 	Vulkan::DeleteSubmittedObjects();
 	Vulkan::DestroyAllCommandPools();
 
@@ -185,8 +188,6 @@ void Renderer::Destroy()
 
 	for (const VkFence& fen : inFlightFences)
 		::vkDestroyFence(logicalDevice, fen, nullptr);
-
-	::vkDestroyCommandPool(logicalDevice, commandPool, nullptr);
 
 	Vulkan::Destroy();
 	vgm::ForceDelete();
@@ -332,8 +333,7 @@ void Renderer::CreateGlobalBuffers()
 
 void Renderer::CreateDefaultObjects() // default objects are objects that are alive for the entire duration of the renderer and wont really change
 {
-	CreateCommandPool();
-	CreateCommandBuffer();
+	rhi::InitBuffers();
 
 	Create3DRenderPass();
 	CreateGlobalBuffers();
@@ -478,31 +478,6 @@ void Renderer::CreateGUIRenderPass()
 	GUIRenderPass = builder.Build();
 
 	Vulkan::SetDebugName(GUIRenderPass, "Default GUI render pass");
-}
-
-void Renderer::CreateCommandPool()
-{
-	commandPool = Vulkan::FetchNewCommandPool(queueIndex);
-}
-
-void Renderer::CreateCommandBuffer()
-{
-	commandBuffers.resize(MAX_FRAMES_IN_FLIGHT);
-
-	VkCommandBufferAllocateInfo allocationInfo{};
-	allocationInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-	allocationInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-	allocationInfo.commandPool = commandPool;
-	allocationInfo.commandBufferCount = static_cast<std::uint32_t>(commandBuffers.size());
-
-	Vulkan::AllocateCommandBuffers(allocationInfo, commandBuffers);
-
-	#ifdef _DEBUG
-
-	for (CommandBuffer commandBuffer : commandBuffers)
-		Vulkan::SetDebugName(commandBuffer.Get(), "drawing command buffer");
-
-	#endif
 }
 
 void Renderer::ManagedSet::Create()
@@ -733,7 +708,7 @@ void Renderer::ProcessRenderPipeline(RenderPipeline* pipeline)
 {
 	pipeline->renderPass3D = renderPass;
 	pipeline->renderPass2D = GUIRenderPass;
-	pipeline->Start(GetPipelinePayload(GetActiveCommandBuffer(), nullptr));
+	pipeline->Start(GetPipelinePayload(nullptr));
 	renderPipelines.push_back(pipeline);
 }
 
@@ -822,7 +797,7 @@ void Renderer::RunRenderPipelines(CommandBuffer commandBuffer, CameraObject* cam
 
 	VkExtent2D viewportExtent = { viewportWidth, viewportHeight };
 
-	RenderPipeline::Payload payload = GetPipelinePayload(commandBuffer, camera);
+	RenderPipeline::Payload payload = GetPipelinePayload(camera);
 	for (RenderPipeline* renderPipeline : renderPipelines)
 	{
 		if (!renderPipeline->active)
@@ -849,7 +824,7 @@ void Renderer::CheckForBufferResizes()
 	if (!g_vertexBuffer.HasResized() && !g_defaultVertexBuffer.HasResized() && !g_indexBuffer.HasResized())
 		return;
 
-	RenderPipeline::Payload payload = GetPipelinePayload(GetActiveCommandBuffer(), nullptr); // maybe move this inside the main render recording to allow pipelines to use that command buffer ??
+	RenderPipeline::Payload payload = GetPipelinePayload(nullptr); // maybe move this inside the main render recording to allow pipelines to use that command buffer ??
 
 	for (RenderPipeline* pipeline : renderPipelines)
 		pipeline->OnRenderingBufferResize(payload);
@@ -923,7 +898,7 @@ void Renderer::ResizeRenderPipelines()
 	if (!shouldResizePipelines)
 		return;
 
-	RenderPipeline::Payload payload = GetPipelinePayload(GetActiveCommandBuffer(), nullptr);
+	RenderPipeline::Payload payload = GetPipelinePayload(nullptr);
 	for (RenderPipeline* renderPipeline : renderPipelines)
 		renderPipeline->Resize(payload);
 
@@ -965,7 +940,7 @@ void Renderer::SubmitRenderingCommandBuffer(std::uint32_t frameIndex, std::uint3
 	submitInfo.pWaitSemaphores = &imageAvaibleSemaphores[frameIndex];
 	submitInfo.pWaitDstStageMask = &waitStages;
 	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &commandBuffers[frameIndex].Get();
+	submitInfo.pCommandBuffers = &rhi::GetActiveCommandBuffer().Get(); // maybe move this to the rhi
 	submitInfo.signalSemaphoreCount = 1;
 	submitInfo.pSignalSemaphores = &renderFinishedSemaphores[imageIndex];
 
@@ -1006,10 +981,7 @@ void Renderer::StartRecording(float delta)
 	Vulkan::DeleteSubmittedObjects();
 	GetQueryResults();
 
-	activeCmdBuffer = commandBuffers[currentFrame];
-
-	activeCmdBuffer.Reset();
-	activeCmdBuffer.Begin();
+	rhi::RestartBuffer();
 
 	submittedCount  = 0;
 	receivedObjects = 0;
@@ -1023,12 +995,11 @@ void Renderer::SubmitRecording()
 	if (!testWindow->CanBeRenderedTo())
 		return;
 
-	activeCmdBuffer.End();
-
+	rhi::GetActiveCommandBuffer().End(); // maybe somehow move this to the rhi
+	
 	SubmitRenderingCommandBuffer(currentFrame, imageIndex);
 	PresentSwapchainImage(currentFrame, imageIndex);
-	currentFrame = (currentFrame + 1) % MAX_FRAMES_IN_FLIGHT;
-	FIF::frameIndex = currentFrame;
+	rhi::SwapBuffers();
 	ResetImGUI();
 
 	vgm::CollectGarbage();
@@ -1197,7 +1168,7 @@ void Renderer::RenderObjects(const std::vector<Object*>& objects, CameraObject* 
 	if (camera)
 		UpdateSceneData(camera);
 
-	RecordCommandBuffer(commandBuffers[currentFrame], imageIndex, activeObjects, camera);
+	RecordCommandBuffer(rhi::GetActiveCommandBuffer(), imageIndex, activeObjects, camera);
 }
 
 void Renderer::UpdateLightBuffer(const std::vector<LightObject*>& lights)
@@ -1250,7 +1221,7 @@ void Renderer::StartRenderPass(VkRenderPass renderPass, glm::vec3 clearColor, Vk
 	renderPassBeginInfo.clearValueCount = static_cast<std::uint32_t>(clearColors.size());
 	renderPassBeginInfo.pClearValues = clearColors.data();
 
-	commandBuffers[currentFrame].BeginRenderPass(renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+	rhi::GetActiveCommandBuffer().BeginRenderPass(renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
 }
 
 void Renderer::StartRenderPass(const Framebuffer& framebuffer, glm::vec3 clearColor)
@@ -1268,7 +1239,7 @@ void Renderer::StartRenderPass(const Framebuffer& framebuffer, glm::vec3 clearCo
 	renderPassBeginInfo.clearValueCount = static_cast<std::uint32_t>(clearColors.size());
 	renderPassBeginInfo.pClearValues = clearColors.data();
 
-	commandBuffers[currentFrame].BeginRenderPass(renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
+	rhi::GetActiveCommandBuffer().BeginRenderPass(renderPassBeginInfo, VK_SUBPASS_CONTENTS_INLINE);
 }
 
 void Renderer::UpdateScreenShaderTexture(std::uint32_t currentFrame, VkImageView imageView)
@@ -1396,10 +1367,9 @@ std::uint32_t Renderer::GetNextSwapchainImage(std::uint32_t frameIndex)
 	return imageIndex;
 }
 
-RenderPipeline::Payload Renderer::GetPipelinePayload(CommandBuffer commandBuffer, CameraObject* camera)
+RenderPipeline::Payload Renderer::GetPipelinePayload(CameraObject* camera)
 {
-	const CommandBuffer& cmdBuffer = commandBuffer.Get() == VK_NULL_HANDLE ? activeCmdBuffer : commandBuffer;
-	return RenderPipeline::Payload(cmdBuffer, testWindow, camera, framebuffer, viewportWidth, viewportHeight);
+	return RenderPipeline::Payload(rhi::GetActiveCommandBuffer(), testWindow, camera, framebuffer, viewportWidth, viewportHeight);
 }
 
 RenderPipeline* Renderer::GetRenderPipeline(const std::string_view& name)
@@ -1461,11 +1431,6 @@ std::map<std::string, std::uint64_t> Renderer::GetTimestamps() const
 Framebuffer& Renderer::GetFramebuffer()
 {
 	return framebuffer;
-}
-
-CommandBuffer Renderer::GetActiveCommandBuffer() const
-{
-	return activeCmdBuffer;
 }
 
 const FIF::Buffer& Renderer::GetLightBuffer() const

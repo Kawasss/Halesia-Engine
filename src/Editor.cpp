@@ -1221,7 +1221,7 @@ void Editor::ShowRenderPipelines()
 		ImGui::Text(msg.c_str());
 		ImGui::SameLine();
 		if (ImGui::Button(reload.c_str()))
-			pipeline->ReloadShaders(renderer->GetPipelinePayload(renderer->GetActiveCommandBuffer(), camera));
+			pipeline->ReloadShaders(renderer->GetPipelinePayload(camera));
 
 		ImGui::Checkbox(("active" + identifier).c_str(), &pipeline->active);
 

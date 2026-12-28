@@ -1,4 +1,4 @@
-export module Renderer;
+ export module Renderer;
 
 import "../glm.h";
 
@@ -115,8 +115,6 @@ public:
 	glm::vec2 GetViewportOffset() const;
 	glm::vec2 GetViewportModifier() const;
 
-	CommandBuffer GetActiveCommandBuffer() const;
-
 	const FIF::Buffer& GetLightBuffer() const;
 
 	const std::vector<RenderPipeline*>& GetAllRenderPipelines() const;
@@ -142,7 +140,7 @@ public:
 
 	static bool CompletedFIFCyle();
 
-	RenderPipeline::Payload GetPipelinePayload(CommandBuffer commandBuffer, CameraObject* camera);
+	RenderPipeline::Payload GetPipelinePayload(CameraObject* camera);
 
 	template<InheritsRenderPipeline Type>
 	Type* AddRenderPipeline(const char* name = "unnamed pipeline"); // returns the created pipeline
@@ -199,7 +197,6 @@ private:
 	VkRenderPass renderPass = VK_NULL_HANDLE;
 	VkRenderPass GUIRenderPass = VK_NULL_HANDLE;
 	GraphicsPipeline* screenPipeline = VK_NULL_HANDLE;
-	VkCommandPool commandPool = VK_NULL_HANDLE;
 	VkDescriptorPool imGUIDescriptorPool = VK_NULL_HANDLE;
 	VkQueue graphicsQueue = VK_NULL_HANDLE;
 	VkQueue presentQueue = VK_NULL_HANDLE;
@@ -216,15 +213,12 @@ private:
 
 	std::map<RenderPipeline*, std::string> dbgPipelineNames;
 
-	std::vector<CommandBuffer> commandBuffers;
 	std::vector<VkSemaphore>   imageAvaibleSemaphores;
 	std::vector<VkSemaphore>   renderFinishedSemaphores;
 	std::vector<VkFence>       inFlightFences;
 
 	Colony<GpuMeshData> meshDatas;
 	win32::CriticalSection meshDataCritSection;
-
-	CommandBuffer activeCmdBuffer = VK_NULL_HANDLE;
 
 	win32::CriticalSection drawingSection;
 
@@ -258,9 +252,7 @@ private:
 
 	void CreateContext();
 	void CreatePhysicalDevice();
-	void CreateCommandPool();
 	void CreateTextureSampler();
-	void CreateCommandBuffer();
 	void CreateSyncObjects();
 	void Create3DRenderPass();
 	void CreateGUIRenderPass();
