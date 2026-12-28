@@ -213,10 +213,6 @@ private:
 
 	std::map<RenderPipeline*, std::string> dbgPipelineNames;
 
-	std::vector<VkSemaphore>   imageAvaibleSemaphores;
-	std::vector<VkSemaphore>   renderFinishedSemaphores;
-	std::vector<VkFence>       inFlightFences;
-
 	Colony<GpuMeshData> meshDatas;
 	win32::CriticalSection meshDataCritSection;
 
@@ -234,7 +230,6 @@ private:
 	glm::vec2 viewportOffsets = glm::vec2(0);
 	glm::vec2 viewportTransModifiers = glm::vec2(1);
 	std::uint32_t currentFrame = 0;
-	std::uint32_t imageIndex = 0;
 	std::uint32_t queueIndex = 0;
 	RendererFlags flags = Flags::None;
 
@@ -253,7 +248,6 @@ private:
 	void CreateContext();
 	void CreatePhysicalDevice();
 	void CreateTextureSampler();
-	void CreateSyncObjects();
 	void Create3DRenderPass();
 	void CreateGUIRenderPass();
 	void CreateSwapchain();
@@ -293,13 +287,9 @@ private:
 	void UpdateSceneData(CameraObject* camera);
 
 	void UpdateScreenShaderTexture(std::uint32_t currentFrame, VkImageView imageView = VK_NULL_HANDLE);
-	void RecordCommandBuffer(CommandBuffer commandBuffer, std::uint32_t imageIndex, const std::vector<RenderableMesh>& meshes, CameraObject* camera);
+	void RecordCommandBuffer(CommandBuffer commandBuffer, const std::vector<RenderableMesh>& meshes, CameraObject* camera);
 
 	void CheckForBufferResizes();
-
-	std::uint32_t GetNextSwapchainImage(std::uint32_t frameIndex);
-	void PresentSwapchainImage(std::uint32_t frameIndex, std::uint32_t imageIndex);
-	void SubmitRenderingCommandBuffer(std::uint32_t frameIndex, std::uint32_t imageIndex);
 
 	std::optional<RenderableMesh> GetRenderableMeshFromObject(const Object* pObject); // assumes that the object is a MeshObject
 	void GetAllObjectsFromObject(std::vector<RenderableMesh>& ret, std::vector<LightObject*>& lights, Object* obj, bool checkBLAS);

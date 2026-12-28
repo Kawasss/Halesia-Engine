@@ -123,7 +123,7 @@ void Renderer::Destroy()
 {
 	::vkDeviceWaitIdle(logicalDevice);
 
-	rhi::DestroyBuffers();
+	rhi::Destroy();
 
 	Vulkan::DeleteSubmittedObjects();
 	Vulkan::DestroyAllCommandPools();
@@ -179,15 +179,6 @@ void Renderer::Destroy()
 
 	::vkDestroyRenderPass(logicalDevice, renderPass, nullptr);
 	::vkDestroyRenderPass(logicalDevice, GUIRenderPass, nullptr);
-
-	for (const VkSemaphore& sem : imageAvaibleSemaphores)
-		::vkDestroySemaphore(logicalDevice, sem, nullptr);
-
-	for (const VkSemaphore& sem : renderFinishedSemaphores)
-		::vkDestroySemaphore(logicalDevice, sem, nullptr);
-
-	for (const VkFence& fen : inFlightFences)
-		::vkDestroyFence(logicalDevice, fen, nullptr);
 
 	Vulkan::Destroy();
 	vgm::ForceDelete();
@@ -268,7 +259,7 @@ void Renderer::InitVulkan()
 
 	CreateSwapchain();
 
-	CreateSyncObjects();
+	rhi::BindToSwapchain(swapchain);
 
 	CreateImGUI();
 
@@ -333,7 +324,7 @@ void Renderer::CreateGlobalBuffers()
 
 void Renderer::CreateDefaultObjects() // default objects are objects that are alive for the entire duration of the renderer and wont really change
 {
-	rhi::InitBuffers();
+	rhi::Init();
 
 	Create3DRenderPass();
 	CreateGlobalBuffers();
@@ -502,7 +493,7 @@ void Renderer::ManagedSet::Create()
 	VkDescriptorPoolCreateInfo poolCreateInfo{};
 	poolCreateInfo.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
 	poolCreateInfo.flags = VK_DESCRIPTOR_POOL_CREATE_UPDATE_AFTER_BIND_BIT;
-	poolCreateInfo.maxSets = 3;
+	poolCreateInfo.maxSets = FIF::FRAME_COUNT + 1;
 	poolCreateInfo.poolSizeCount = static_cast<std::uint32_t>(poolSizes.size());
 	poolCreateInfo.pPoolSizes = poolSizes.data();
 
@@ -712,7 +703,7 @@ void Renderer::ProcessRenderPipeline(RenderPipeline* pipeline)
 	renderPipelines.push_back(pipeline);
 }
 
-void Renderer::RecordCommandBuffer(CommandBuffer commandBuffer, std::uint32_t imageIndex, const std::vector<RenderableMesh>& meshes, CameraObject* camera)
+void Renderer::RecordCommandBuffer(CommandBuffer commandBuffer, const std::vector<RenderableMesh>& meshes, CameraObject* camera)
 {
 	CheckForBufferResizes();
 
@@ -738,7 +729,7 @@ void Renderer::RecordCommandBuffer(CommandBuffer commandBuffer, std::uint32_t im
 		VkRenderPassBeginInfo renderPassBeginInfo{};
 		renderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 		renderPassBeginInfo.renderPass = GUIRenderPass;
-		renderPassBeginInfo.framebuffer = swapchain->framebuffers[imageIndex];
+		renderPassBeginInfo.framebuffer = rhi::GetCurrentSwapchainFramebuffer();
 		renderPassBeginInfo.renderArea.offset = { 0, 0 };
 		renderPassBeginInfo.renderArea.extent = swapchain->extent;
 		renderPassBeginInfo.clearValueCount = static_cast<std::uint32_t>(clearColors.size());
@@ -776,7 +767,7 @@ void Renderer::PerformUiRenderPass(const CommandBuffer& cmdBuffer)
 	VkRenderPassBeginInfo renderPassBeginInfo{};
 	renderPassBeginInfo.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO;
 	renderPassBeginInfo.renderPass = GUIRenderPass;
-	renderPassBeginInfo.framebuffer = swapchain->framebuffers[imageIndex];
+	renderPassBeginInfo.framebuffer = rhi::GetCurrentSwapchainFramebuffer();
 	renderPassBeginInfo.renderArea.offset = { 0, 0 };
 	renderPassBeginInfo.renderArea.extent = swapchain->extent;
 	renderPassBeginInfo.clearValueCount = static_cast<std::uint32_t>(clearColors.size());
@@ -854,24 +845,6 @@ void Renderer::RenderMesh(CommandBuffer commandBuffer, const RenderableMesh& mes
 	commandBuffer.DrawIndexed(indexCount, instanceCount, firstIndex, vertexOffset, firstInstance);
 }
 
-void Renderer::CreateSyncObjects()
-{
-	inFlightFences.resize(MAX_FRAMES_IN_FLIGHT);
-	imageAvaibleSemaphores.resize(MAX_FRAMES_IN_FLIGHT);
-
-	for (std::size_t i = 0; i < MAX_FRAMES_IN_FLIGHT; i++)
-	{
-		imageAvaibleSemaphores[i] = Vulkan::CreateSemaphore();
-		inFlightFences[i] = Vulkan::CreateFence(VK_FENCE_CREATE_SIGNALED_BIT);
-	}
-
-	std::size_t swapchainSize = swapchain->images.size();
-	renderFinishedSemaphores.resize(swapchainSize);
-
-	for (std::size_t i = 0; i < swapchainSize; i++)
-		renderFinishedSemaphores[i] = Vulkan::CreateSemaphore();
-}
-
 void Renderer::OnResize()
 {
 	if (!testWindow->CanBeRenderedTo()) // the renderer handles invalid window dimensions by basically ignoring the resize and acting like nothing happened
@@ -906,53 +879,6 @@ void Renderer::ResizeRenderPipelines()
 	Console::WriteLine("Resized render pipelines to most recent dimensions", Console::Severity::Debug);
 }
 
-void Renderer::PresentSwapchainImage(std::uint32_t frameIndex, std::uint32_t imageIndex)
-{
-	VkPresentInfoKHR presentInfo{};
-	presentInfo.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR;
-	presentInfo.waitSemaphoreCount = 1;
-	presentInfo.pWaitSemaphores = &renderFinishedSemaphores[imageIndex];
-
-	presentInfo.swapchainCount = 1;
-	presentInfo.pSwapchains = &swapchain->vkSwapchain;
-	presentInfo.pImageIndices = &imageIndex;
-
-	VkResult result = vkQueuePresentKHR(presentQueue, &presentInfo);
-	if (result == VK_ERROR_OUT_OF_DATE_KHR || result == VK_SUBOPTIMAL_KHR || testWindow->resized || shouldResize)
-	{
-		OnResize();
-	}
-	else CheckVulkanResult("Failed to present the swap chain image", result);
-
-	win32::CriticalSection& section = Vulkan::GetQueueCriticalSection(graphicsQueue);
-	section.Unlock();
-
-	frameCount++;
-}
-
-void Renderer::SubmitRenderingCommandBuffer(std::uint32_t frameIndex, std::uint32_t imageIndex)
-{
-	VkSubmitInfo submitInfo{};
-	submitInfo.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
-
-	VkPipelineStageFlags waitStages = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-	submitInfo.waitSemaphoreCount = 1;
-	submitInfo.pWaitSemaphores = &imageAvaibleSemaphores[frameIndex];
-	submitInfo.pWaitDstStageMask = &waitStages;
-	submitInfo.commandBufferCount = 1;
-	submitInfo.pCommandBuffers = &rhi::GetActiveCommandBuffer().Get(); // maybe move this to the rhi
-	submitInfo.signalSemaphoreCount = 1;
-	submitInfo.pSignalSemaphores = &renderFinishedSemaphores[imageIndex];
-
-	win32::CriticalSection& section = Vulkan::GetQueueCriticalSection(graphicsQueue);
-	section.Lock();
-
-	VkResult result = vkQueueSubmit(graphicsQueue, 1, &submitInfo, inFlightFences[frameIndex]);
-	CheckVulkanResult("Failed to submit the queue", result);
-
-	submittedCount++;
-}
-
 void Renderer::ResetImGUI()
 {
 	::ImGui_ImplVulkan_NewFrame();
@@ -971,17 +897,10 @@ void Renderer::StartRecording(float delta)
 
 	CheckForVRAMOverflow();
 
-	VkResult result = vkWaitForFences(logicalDevice, 1, &inFlightFences[currentFrame], true, UINT64_MAX);
-	CheckVulkanResult("Failed to wait for fences", result);
-	result = vkResetFences(logicalDevice, 1, &inFlightFences[currentFrame]);
-	CheckVulkanResult("Failed to reset fences", result);
-
-	imageIndex = GetNextSwapchainImage(currentFrame);
+	rhi::RestartBuffer();
 
 	Vulkan::DeleteSubmittedObjects();
 	GetQueryResults();
-
-	rhi::RestartBuffer();
 
 	submittedCount  = 0;
 	receivedObjects = 0;
@@ -995,14 +914,14 @@ void Renderer::SubmitRecording()
 	if (!testWindow->CanBeRenderedTo())
 		return;
 
-	rhi::GetActiveCommandBuffer().End(); // maybe somehow move this to the rhi
-	
-	SubmitRenderingCommandBuffer(currentFrame, imageIndex);
-	PresentSwapchainImage(currentFrame, imageIndex);
-	rhi::SwapBuffers();
+	if (rhi::SwapBuffers())
+		OnResize();
+
 	ResetImGUI();
 
 	vgm::CollectGarbage();
+
+	rhi::RestartBuffer();
 }
 
 GpuMeshData::GpuMeshData(StorageBuffer<Vertex>::Memory d, StorageBuffer<Vertex>::Memory v, StorageBuffer<std::uint32_t>::Memory i, const std::shared_ptr<BottomLevelAccelerationStructure>& b) : dVertices(d), vertices(v), indices(i), BLAS(b), refCount(1)
@@ -1168,7 +1087,7 @@ void Renderer::RenderObjects(const std::vector<Object*>& objects, CameraObject* 
 	if (camera)
 		UpdateSceneData(camera);
 
-	RecordCommandBuffer(rhi::GetActiveCommandBuffer(), imageIndex, activeObjects, camera);
+	RecordCommandBuffer(rhi::GetActiveCommandBuffer(), activeObjects, camera);
 }
 
 void Renderer::UpdateLightBuffer(const std::vector<LightObject*>& lights)
@@ -1351,20 +1270,6 @@ void Renderer::GetQueryResults()
 	finalRenderPassTime = (queryPool[7] - queryPool[6]) * 0.000001f;
 	denoisingPrepTime = 0;
 	denoisingTime = 0;
-}
-
-std::uint32_t Renderer::GetNextSwapchainImage(std::uint32_t frameIndex)
-{
-	std::uint32_t imageIndex;
-	VkResult result = ::vkAcquireNextImageKHR(logicalDevice, swapchain->vkSwapchain, UINT64_MAX, imageAvaibleSemaphores[frameIndex], VK_NULL_HANDLE, &imageIndex);
-
-	if (result == VK_ERROR_OUT_OF_DATE_KHR)
-	{
-		OnResize();
-	}
-	else if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR)
-		throw VulkanAPIError("Failed to acquire the next swap chain image", result);
-	return imageIndex;
 }
 
 RenderPipeline::Payload Renderer::GetPipelinePayload(CameraObject* camera)
