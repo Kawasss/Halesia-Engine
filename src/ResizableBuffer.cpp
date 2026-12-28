@@ -5,7 +5,6 @@ import <vulkan/vulkan.h>;
 import std;
 
 import Renderer.Vulkan;
-import Renderer.RHI;
 
 static VkMemoryPropertyFlags GetMemoryPropertyFlags(ResizableBuffer::MemoryType memoryType)
 {
@@ -93,12 +92,17 @@ void ResizableBuffer::ResizeDevice(size_t newSize)
 {
 	Buffer newBuffer(newSize, usage, properties);
 
-	VkBufferCopy copy{};
-	copy.dstOffset = 0;
-	copy.srcOffset = 0;
-	copy.size = size;
+	Vulkan::ExecuteSingleTimeCommands(
+		[&](const CommandBuffer& cmdBuffer)
+		{
+			VkBufferCopy copy{};
+			copy.dstOffset = 0;
+			copy.srcOffset = 0;
+			copy.size = size;
 
-	rhi::CopyBuffer(buffer, newBuffer, copy);
+			cmdBuffer.CopyBuffer(buffer.Get(), newBuffer.Get(), 1, &copy);
+		}
+	);
 
 	size = newSize;
 	resized = true;
@@ -135,12 +139,17 @@ void ResizableBuffer::WriteDevice(const void* pValues, size_t writeSize, size_t 
 
 	std::memcpy(dst, pValues, writeSize);
 
-	VkBufferCopy copy{};
-	copy.srcOffset = 0;
-	copy.dstOffset = offset;
-	copy.size = writeSize;
+	Vulkan::ExecuteSingleTimeCommands(
+		[&](const CommandBuffer& cmdBuffer)
+		{
+			VkBufferCopy copy{};
+			copy.srcOffset = 0;
+			copy.dstOffset = offset;
+			copy.size = writeSize;
 
-	rhi::CopyBuffer(transferBuffer, buffer, copy);
+			cmdBuffer.CopyBuffer(transferBuffer.Get(), buffer.Get(), 1, &copy);
+		}
+	);
 }
 
 void ResizableBuffer::WriteHost(const void* pValues, size_t writeSize, size_t offset)
@@ -158,7 +167,12 @@ void ResizableBuffer::Fill(const CommandBuffer& cmdBuffer, uint32_t value, size_
 
 void ResizableBuffer::Fill(uint32_t value, size_t writeSize, size_t offset)
 {
-	rhi::FillBuffer(buffer, offset, writeSize, value);
+	Vulkan::ExecuteSingleTimeCommands(
+		[&](const CommandBuffer& cmdBuffer)
+		{
+			cmdBuffer.FillBuffer(buffer.Get(), offset, writeSize, value);
+		}
+	);
 }
 
 bool ResizableBuffer::Resized()
