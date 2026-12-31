@@ -1209,9 +1209,14 @@ void Renderer::SetLogicalDevice()
 	Vulkan::InitializeContext({ instance, logicalDevice, physicalDevice, graphicsQueue, queueIndex, presentQueue, indices.presentFamily.value(), computeQueue, indices.computeFamily.value() });
 
 	#ifdef _DEBUG
-	std::cout << "enabled device extensions:\n";
+	if (indices.transferFamily.has_value())
+		std::println("proposed transfer queue {} is {}\n", indices.transferFamily.value(), QueueFamilyIndices::TransferTypeToString(indices.transferType));
+	else
+		std::println("failed to find a usable transfer queue\n");
+		
+	std::println("enabled device extensions:");
 	for (const char* extension : Vulkan::GetDeviceExtensions())
-		std::cout << "  " << extension << '\n';
+		std::println("  {}", extension);
 	#endif // _DEBUG
 }
 

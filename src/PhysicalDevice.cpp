@@ -22,14 +22,17 @@ QueueFamilyIndices PhysicalDevice::QueueFamilies(Surface& surface) const
     std::vector<VkQueueFamilyProperties> properties(queueFamilyCount);
     vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice, &queueFamilyCount, properties.data());
 
+    auto transfer = GetTransferIndex(properties);
+
+    queueFamily.transferFamily = std::get<0>(transfer);
+    queueFamily.transferType   = std::get<1>(transfer);
+
     for (uint32_t i = 0; i < properties.size(); i++)
     {
         if (properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT)
             queueFamily.graphicsFamily = i;
         if (properties[i].queueFlags & VK_QUEUE_COMPUTE_BIT)
             queueFamily.computeFamily = i;
-        if (properties[i].queueFlags & VK_QUEUE_TRANSFER_BIT)
-            queueFamily.transferFamily = i;
 
         VkBool32 presentFamilySupport = false;
         vkGetPhysicalDeviceSurfaceSupportKHR(physicalDevice, i, surface.VkSurface(), &presentFamilySupport);
@@ -108,7 +111,7 @@ VkDevice PhysicalDevice::GetLogicalDevice(Surface& surface)
     {
         VkDeviceQueueCreateInfo queueCreateInfo{};
         queueCreateInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        queueCreateInfo.queueFamilyIndex = indices.graphicsFamily.value();
+        queueCreateInfo.queueFamilyIndex = queueFamily;// indices.graphicsFamily.value();
         queueCreateInfo.queueCount = 1;
         queueCreateInfo.pQueuePriorities = &queuePriority;
         queueCreateInfos.push_back(queueCreateInfo);
@@ -192,7 +195,63 @@ VkDevice PhysicalDevice::GetLogicalDevice(Surface& surface)
     return device;
 }
 
+std::pair<std::optional<std::uint32_t>, QueueFamilyIndices::TransferType> PhysicalDevice::GetTransferIndex(const std::span<const VkQueueFamilyProperties>& properties) const
+{
+    QueueFamilyIndices::TransferType type = QueueFamilyIndices::TransferType::SameQueue;
+
+    std::optional<std::uint32_t> comp   = 0;
+    std::optional<std::uint32_t> second = 0;
+    std::optional<std::uint32_t> same   = 0;
+
+    for (std::uint32_t i = 0; i < properties.size(); i++)
+    {
+        bool hasTransfer = properties[i].queueFlags & VK_QUEUE_TRANSFER_BIT;
+        bool hasCompute  = properties[i].queueFlags & VK_QUEUE_COMPUTE_BIT;
+        bool hasGraphics = properties[i].queueFlags & VK_QUEUE_GRAPHICS_BIT;
+
+        if (!hasTransfer)
+            continue;
+
+        if (!hasCompute && !hasGraphics)
+        {
+            return std::make_pair(i, QueueFamilyIndices::TransferType::TransferOnly);
+        }
+        else if (hasCompute && !hasGraphics)
+        {
+            type = QueueFamilyIndices::TransferType::TransferCompute;
+            comp = i;
+        }
+        else if (type != QueueFamilyIndices::TransferType::TransferCompute && hasGraphics)
+        {
+            same = i;
+        }
+    }
+
+    std::optional<std::uint32_t> ret;
+
+    if (comp.has_value())
+        ret = comp;
+    else if (second.has_value())
+        ret = second;
+    else if (same.has_value())
+        ret = same;
+
+    return std::make_pair(ret, type);
+}
+
 VkPhysicalDevice PhysicalDevice::Device() const
 {
     return physicalDevice;
+}
+
+std::string_view QueueFamilyIndices::TransferTypeToString(TransferType type)
+{
+    switch (type)
+    {
+    case TransferType::TransferOnly: return "transfer only";
+    case TransferType::TransferCompute: return "transfer and compute";
+    case TransferType::SecondQueue: return "second queue";
+    case TransferType::SameQueue: return "same queue";
+    }
+    return "unknown";
 }
